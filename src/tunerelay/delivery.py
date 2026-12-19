@@ -162,7 +162,7 @@ class LocalTransport:
 
 
 class SshTransport:
-    """rsync over SSH to the first reachable host (LAN first, then Tailscale)."""
+    """Upload over SSH to the first reachable host (LAN first, then Tailscale)."""
 
     def __init__(self, ssh: str, rsync: str, hosts: list[str], user: str, music_dir: str) -> None:
         self._ssh = ssh
@@ -186,7 +186,7 @@ class SshTransport:
                     self._target = login
                     break
             else:
-                raise DeliveryError(f"svc-02 is unreachable (tried {', '.join(self._hosts)})")
+                raise DeliveryError(f"the music server is unreachable (tried {', '.join(self._hosts)})")
         return self._target
 
     def _remote(self, *words: str) -> subprocess.CompletedProcess[str]:
@@ -219,29 +219,27 @@ class SshTransport:
         return self._remote("test", "-e", self._full(path)).returncode == 0
 
     def put(self, local: Path, path: PurePosixPath) -> None:
+        # Stream the file through ssh instead of rsync: UGOS (svc-master) ships a
+        # patched rsync whose server side rejects every path with "invalid path".
         target = self._connect()
         self._checked("mkdir", "-p", "--", self._full(path.parent))
-        shell = " ".join([self._ssh, *SSH_OPTIONS])
+        command = f"cat > {shlex.quote(self._full(path))}"
         try:
-            result = subprocess.run(
-                [
-                    self._rsync,
-                    "--protect-args",
-                    "--times",
-                    "-e",
-                    shell,
-                    str(local),
-                    f"{target}:{self._full(path)}",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=600,
-                check=False,
-            )
+            with local.open("rb") as source:
+                result = subprocess.run(
+                    [self._ssh, *SSH_OPTIONS, target, command],
+                    stdin=source,
+                    capture_output=True,
+                    timeout=600,
+                    check=False,
+                )
         except subprocess.TimeoutExpired as error:
-            raise DeliveryError("rsync timed out") from error
+            raise DeliveryError("upload timed out") from error
         if result.returncode != 0:
-            raise DeliveryError(f"rsync failed: {result.stderr.strip() or result.returncode}")
+            if result.returncode == 255:
+                self._target = None
+            stderr = result.stderr.decode(errors="replace").strip()
+            raise DeliveryError(f"upload failed: {stderr or result.returncode}")
 
     def size(self, path: PurePosixPath) -> int:
         return int(self._checked("stat", "-c", "%s", "--", self._full(path)).strip())
