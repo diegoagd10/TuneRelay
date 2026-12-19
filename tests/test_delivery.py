@@ -229,7 +229,8 @@ def test_ssh_delivery_tries_the_lan_first_then_tailscale(tr: TuneRelay) -> None:
     assert tr.song(song_id)["state"] == "sent"
     assert read_tags(music / DEAD_END)["©alb"] == ["Dead End"]
     assert tr.calls("ssh")[0]["host"] == "svc-02.lan"
-    assert {call["host"] for call in tr.calls("rsync")} == {"svc-02.tailnet.ts.net"}
+    uploads = {call["host"] for call in tr.calls("ssh") if call["args"][0].startswith("cat >")}
+    assert uploads == {"svc-02.tailnet.ts.net"}
 
 
 def test_ssh_delivery_fails_when_no_host_is_reachable(tr: TuneRelay) -> None:
@@ -241,14 +242,14 @@ def test_ssh_delivery_fails_when_no_host_is_reachable(tr: TuneRelay) -> None:
 
     song = tr.song(song_id)
     assert song["state"] == "failed"
-    assert song["error"] == "svc-02 is unreachable (tried svc-02.lan, svc-02.tailnet.ts.net)"
+    assert song["error"] == "the music server is unreachable (tried svc-02.lan, svc-02.tailnet.ts.net)"
 
 
 def test_a_corrupted_copy_fails_verification_and_the_local_audio_is_kept(tr: TuneRelay) -> None:
     music = tr.root / "music"
     music.mkdir()
     use_ssh(tr, music)
-    tr.env["FAKE_RSYNC_CORRUPT"] = "1"
+    tr.env["FAKE_UPLOAD_CORRUPT"] = "1"
     song_id = confirmed(tr)
 
     tr.daemon_once()
@@ -358,7 +359,7 @@ def test_a_file_created_at_the_destination_during_the_copy_is_never_overwritten(
     music = tr.root / "music"
     music.mkdir()
     use_ssh(tr, music)
-    tr.env["FAKE_RSYNC_RACE"] = "1"
+    tr.env["FAKE_UPLOAD_RACE"] = "1"
     song_id = confirmed(tr)
 
     tr.daemon_once()
